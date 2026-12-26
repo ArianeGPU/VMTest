@@ -1,0 +1,14 @@
+diff --git a/target/arm/hvf/hvf.c b/target/arm/hvf/hvf.c
+--- a/target/arm/hvf/hvf.c
++++ b/target/arm/hvf/hvf.c
+@@ -895,6 +895,10 @@
+     r |= hv_vcpu_destroy(fd);
+ 
+     clamp_id_aa64mmfr0_parange_to_ipa_size(&host_isar.id_aa64mmfr0);
++
++    /* QEMU 9.2 HVF does not expose SME to guests; mask it out on Apple M4+ */
++    host_isar.id_aa64pfr1 = FIELD_DP64(host_isar.id_aa64pfr1,
++                                       ID_AA64PFR1, SME, 0);
+ 
+     ahcf->isar = host_isar;
+ 
