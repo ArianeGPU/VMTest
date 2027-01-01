@@ -3,14 +3,17 @@ set -euo pipefail
 
 QEMU_VERSION="${QEMU_VERSION:-9.2.0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SIM_REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
-WORKSPACE_DIR="$(cd "${SIM_REPO}/.." && pwd)"
 
-KMD_REPO="${KMD_REPO:-${WORKSPACE_DIR}/KernelDriver}"
-DRIVER_REPO="${DRIVER_REPO:-${WORKSPACE_DIR}/VulkanDriver}"
+SIM_DIR="${SIM_DIR:-}"
+SIM_NAME="${SIM_NAME:-libmercure_sim}"
+SIM_LIB="${SIM_LIB:-}"
+
+KMD_DIR="${KMD_DIR:-${KMD_REPO:-}}"
+DRIVER_DIR="${DRIVER_DIR:-${DRIVER_REPO:-}}"
+
 VRAM_MB="${VRAM_MB:-64}"
-MEM="${MEM:-2G}"
-CPUS="${CPUS:-4}"
+MEM="${MEM:-8G}"
+CPUS="${CPUS:-$(nproc)}"
 SSH_PORT="${SSH_PORT:-2222}"
 
 HOST_OS="$(uname -s)"
@@ -24,6 +27,19 @@ case "${HOST_OS}" in
         exit 1
         ;;
 esac
+
+if [[ -z "${SIM_LIB}" ]]; then
+    if [[ -z "${SIM_DIR}" ]]; then
+        echo "error: set SIM_DIR (path to simulator directory) or SIM_LIB (path to .${LIB_EXT})" >&2
+        echo "example: SIM_DIR=/path/to/MercureISS ./run_vm.sh" >&2
+        exit 1
+    fi
+    if [[ -f "${SIM_DIR}/${SIM_NAME}.${LIB_EXT}" ]]; then
+        SIM_LIB="${SIM_DIR}/${SIM_NAME}.${LIB_EXT}"
+    else
+        SIM_LIB="${SIM_DIR}/zig-out/lib/${SIM_NAME}.${LIB_EXT}"
+    fi
+fi
 
 QEMU_SRC_DIR="${SCRIPT_DIR}/.cache/qemu-${QEMU_VERSION}"
 QEMU_BUILD_DIR="${QEMU_SRC_DIR}/build"
@@ -79,11 +95,10 @@ case "${VM_IMAGE}" in
 esac
 
 EDK2_VARS="${EDK2_VARS:-${VM_DIR}/efivars.fd}"
-SIM_LIB="${SIM_LIB:-${SIM_REPO}/zig-out/lib/libmercure_sim.${LIB_EXT}}"
 
 for required in "${QEMU_BIN}" "${SIM_LIB}" "${VM_IMAGE}" "${EDK2_CODE}" "${EDK2_VARS_TEMPLATE}"; do
     if [[ ! -e "${required}" ]]; then
-        echo "error: missing ${required} (run ./build_qemu.sh and zig build first)" >&2
+        echo "error: missing ${required} (run ./build_qemu.sh and build the simulator first)" >&2
         exit 1
     fi
 done
@@ -93,16 +108,25 @@ if [[ ! -f "${EDK2_VARS}" ]]; then
 fi
 
 VIRTFS_FLAGS=()
-if [[ -d "${KMD_REPO}" ]]; then
-    VIRTFS_FLAGS+=(-virtfs "local,path=${KMD_REPO},mount_tag=kmd,security_model=none")
+if [[ -n "${KMD_DIR}" ]]; then
+    if [[ ! -d "${KMD_DIR}" ]]; then
+        echo "error: KMD_DIR does not exist: ${KMD_DIR}" >&2
+        exit 1
+    fi
+    VIRTFS_FLAGS+=(-virtfs "local,path=${KMD_DIR},mount_tag=kmd,security_model=none")
 fi
-if [[ -d "${DRIVER_REPO}" ]]; then
-    VIRTFS_FLAGS+=(-virtfs "local,path=${DRIVER_REPO},mount_tag=driver,security_model=none")
+if [[ -n "${DRIVER_DIR}" ]]; then
+    if [[ ! -d "${DRIVER_DIR}" ]]; then
+        echo "error: DRIVER_DIR does not exist: ${DRIVER_DIR}" >&2
+        exit 1
+    fi
+    VIRTFS_FLAGS+=(-virtfs "local,path=${DRIVER_DIR},mount_tag=driver,security_model=none")
 fi
 
 echo "==> Launching ${GUEST_ARCH} Debian VM (${VM_IMAGE}) with ${SIM_LIB} (Ctrl-A X to quit)"
 exec "${QEMU_BIN}" \
     -L "${QEMU_BUILD_DIR}/pc-bios" \
+    -L "${QEMU_SRC_DIR}/pc-bios" \
     "${MACHINE_FLAGS[@]}" \
     -smp "${CPUS}" \
     -m "${MEM}" \
